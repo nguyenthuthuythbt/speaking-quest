@@ -631,7 +631,16 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     { re: /\bmany\s+(water|homework|furniture|money|information|advice|rubbish|time|food|music|milk|rice|sugar|weather)\b/g, msg: 'Danh từ không đếm được dùng much', fix: function (m) { return 'much ' + m[1]; } },
     { re: /\bmuch\s+(friends|students|books|people|things|flowers|trees|classmates|teachers|hobbies|subjects|clubs|vegetables|fruits|kids)\b/g, msg: 'Danh từ đếm được số nhiều dùng many', fix: function (m) { return 'many ' + m[1]; } },
     { re: /\bgo to home\b/g, msg: 'Nói "go home" (không có "to")', fix: function () { return 'go home'; } },
-    { re: /\blisten\s+music\b/g, msg: '"listen to" music', fix: function () { return 'listen to music'; } }
+    { re: /\blisten\s+music\b/g, msg: '"listen to" music', fix: function () { return 'listen to music'; } },
+    /* broken sentences: a word is missing or in the wrong place */
+    { re: /\b(a|an|the|my|his|our|their|your)\s+(is|are|was|were|has|in|on|at|of|to|and|or|but|because|so|with|for|from|by|behind|near|between|under|i|he|she|it|we|they|there|the|a|an|my|his|her|our|their)\b/g, brk: 1,
+      test: function (m) { return m[1] !== m[2]; }, msg: 'Câu gãy: sau “a / the / my …” còn thiếu danh từ', fix: function (m) { return m[1] + ' … (danh từ) ' + m[2]; } },
+    { re: /\b(in|on|near|behind|under|between|with|beside)\s+(is|are|has|have|because|and|but|in|on|at|near|behind|i|he|she|we|they)\b/g, brk: 1, msg: 'Câu gãy: sau giới từ còn thiếu danh từ', fix: function (m) { return m[1] + ' … (danh từ) ' + m[2]; } },
+    { re: /\b(in|on|near|behind|beside|next to|has|have|is|like)\s+(big|small|large|beautiful|modern|quiet|new|nice|long|tall|famous|old)\s+(building|house|city|town|village|garden|room|bedroom|kitchen|school|sofa|table|bed|tv|cave|bay|island|park|lake|river|mountain|family|class|living|dining|flat|villa|place|boy|girl|man|woman|teacher|street|library|playground)\b/g, brk: 1, msg: 'Thiếu a / the trước danh từ số ít', fix: function (m) { return m[1] + ' a ' + m[2] + ' ' + m[3]; } },
+    { re: /\b(he|she|it|they|we)\s+(?:very\s+)?(tall|short|kind|friendly|funny|beautiful|quiet|big|small|nice|happy|special|famous|clean|noisy|long|hard-working|hardworking|clever|great|peaceful|comfortable|teacher|student|doctor)\b/g, brk: 1, test: function (m, lt) { return !/\b(is|are|was|were|make|makes|keep|find)\s+$/.test(lt.slice(Math.max(0, m.index - 8), m.index)); }, msg: 'Thiếu động từ to be (is / are)', fix: function (m) { return m[1] + ' ' + beFor(m[1]) + ' ' + m[2]; } },
+    { re: /\bi\s+(tall|short|happy|special|student|very (?!much)[a-z]+)\b/g, brk: 1, msg: 'Thiếu động từ to be (am)', fix: function (m) { return 'i am ' + m[1]; } },
+    { re: /\b(is|are|am)\s+(?:very\s+)*(go|play|study|read|like|love|have|understand|help|cook|watch|eat|live|take)\b/g, brk: 1, msg: 'Không dùng is/are/am ngay trước động từ nguyên mẫu', fix: function (m) { return m[2]; } },
+    { re: /\b(garden|sofa|house|kitchen|bedroom|table|school|room)\s+(makes?|goes?|does|plays?|takes?)\s+(one|two|three|four|behind|in|the|next)\b/g, brk: 1, msg: 'Từ đặt sai chỗ: câu chưa có nghĩa', fix: function (m) { return m[1] + ' is …'; } }
   ];
   function findErrors(text) {
     var lt = low(text), out = [];
@@ -640,7 +649,7 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
       var m;
       while ((m = r.re.exec(lt))) {
         if (r.test && !r.test(m, lt)) continue;
-        out.push({ start: m.index, end: m.index + m[0].length, bad: text.substr(m.index, m[0].length), good: r.fix(m), msg: r.msg });
+        out.push({ start: m.index, end: m.index + m[0].length, bad: text.substr(m.index, m[0].length), good: r.fix(m), msg: r.msg, brk: !!r.brk });
         if (m[0].length === 0) r.re.lastIndex++;
       }
     });
@@ -650,22 +659,55 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     return res;
   }
 
+  /* ---------- is it a sentence? (subject + finite verb), not a list of key words ---------- */
+  var VB = '(?:start|begin|go|get|come|leave|live|study|learn|like|love|enjoy|prefer|want|need|have|play|read|eat|drink|talk|chat|speak|listen|watch|help|make|do|take|give|see|visit|walk|ride|run|swim|climb|explore|relax|rest|sleep|cook|clean|wash|work|teach|feel|think|know|hope|look|use|buy|sit|spend|share|call|finish|arrive|stay|travel|bring|put|keep|throw|touch|follow|stand|locate|wear|draw|write|sing|dance|tell|say|meet|hang|open|water|plant|grow|become|include|remember|recommend|say|calculate)(?:s|es)?|studies|has|does|goes|went|did|had|made|got|saw|took|was|were';
+  var BE = "(?:is|are|am|was|were|has|have|had|can|can't|cannot|could|will|won't|would|must|mustn't|should|shouldn't|do|does|don't|doesn't|did|didn't|isn't|aren't)";
+  var ADV = "(?:(?:also|always|usually|often|sometimes|never|really|just|still|only|then|very|all|both|first|normally|mostly) )*";
+  var CL_RE = new RegExp("\\b(?:(?:i'm|it's|he's|she's|there's|they're|we're|you're|that's|i'd|we'd|i've|we've|i'll|we'll|it'll)" +
+    "|(?:i|we|you|they|he|she|it|there|this|that|who|which|people|everyone|visitors|students|tourists) " + ADV + "(?:" + BE + "|" + VB + "|(?:go|play|study|read|talk|learn|have|help|cook|watch|eat|do|work|liv|mak|tak|rid)ing)" +
+    "|(?:my|our|his|her|its|the|your|their|a|an|this|that|some|many) (?:[a-z']+ ){1,4}?" + ADV + "(?:" + BE + "|starts?|begins?|works?|likes?|loves?|helps?|makes?|gives?|cooks?|teaches|lives?|plays?|goes|looks?|finish(?:es)?)" +
+    "|[a-z]+ (?:is|are|was|were|has|can|will|must|mustn't|should))\\b", 'g');
+  /* fixed phrases do not prove that the student can make a sentence */
+  var SET_RE = /\b(that's all|that is all|that all|thank you for listening|thanks for listening|my name is|i'm going to (?:talk|tell)|i am going to (?:talk|tell)|i want to (?:talk|tell)|i would like to (?:talk|tell)|i'd like to (?:talk|tell)|i(?:'ll| will) (?:talk|tell))\b/g;
+  function clauses(norm, keepSet) {
+    var t = keepSet ? norm : norm.replace(SET_RE, function (m) { return m.replace(/\S+/g, '#'); }), out = [], m;
+    CL_RE.lastIndex = 0;
+    while ((m = CL_RE.exec(t))) out.push(t.slice(0, m.index).split(/\s+/).filter(Boolean).length);
+    return out;
+  }
+
   /* ---------- live helpers (used while recording) ---------- */
   function clueCoverage(text, data) {
-    /* "skip": phrases that belong to another clue are cut out first. "near": the key words must be close together (same sentence), not anywhere in the talk. */
+    /* "skip": phrases that belong to another clue are cut out first. "near": the key words must be close together (same sentence), not anywhere in the talk.
+       The key words must also sit in a sentence (subject + verb), and one sentence cannot answer more than one clue by itself. */
     var norm = tokens(text).join(' ');
-    return (data.clues || []).map(function (c) {
-      var hit = 0, need = c.min || 1, t = norm, res = [];
-      (c.skip || []).forEach(function (g) { try { t = t.replace(new RegExp(g, 'gi'), ' # '); } catch (e) { } });
+    var out = (data.clues || []).map(function (c) {
+      var need = c.min || 1, t = norm, res = [], best = 0, free = {};
+      (c.skip || []).forEach(function (g) { try { t = t.replace(new RegExp(g, 'gi'), function (m) { return m.replace(/\S+/g, '#'); }); } catch (e) { } });
       (c.groups || []).forEach(function (g) { try { res.push(new RegExp(g, 'i')); } catch (e) { } });
       var count = function (s) { return res.filter(function (r) { return r.test(s); }).length; };
-      if (!c.near) hit = count(t);
-      else if (count(t) >= need) {
-        var w = t.split(/\s+/);
-        for (var i = 0; i < w.length && hit < need; i++) hit = Math.max(hit, count(w.slice(i, i + c.near).join(' ')));
-      }
-      return { id: c.id, hits: hit, need: need, covered: hit >= need };
+      if (count(t) >= need) {
+        var w = t.split(/\s+/), at = clauses(norm, c.intro), near = c.near || w.length;
+        for (var i = 0; i < w.length; i++) {
+          var h = count(w.slice(i, i + near).join(' ')); best = Math.max(best, h);
+          if (h >= need) at.forEach(function (p) { if (p >= i - 5 && p < i + near) free[p] = 1; });
+        }
+      } else best = count(t);
+      return { id: c.id, hits: best, need: need, covered: false, keyOnly: best >= need, at: Object.keys(free) };
     });
+    /* give every clue its own sentence (bipartite matching) */
+    var owner = {};
+    function claim(k, seen) {
+      return out[k].at.some(function (p) {
+        if (seen[p]) return false; seen[p] = 1;
+        if (owner[p] == null || claim(owner[p], seen)) { owner[p] = k; return true; }
+        return false;
+      });
+    }
+    out.forEach(function (c, k) { claim(k, {}); });
+    Object.keys(owner).forEach(function (p) { var c = out[owner[p]]; c.covered = true; c.keyOnly = false; });
+    out.forEach(function (c) { delete c.at; });
+    return out;
   }
   function structure(text) {
     var t = tokens(text);
@@ -725,7 +767,8 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     var vocabCredit = used.length + 0.5 * Math.min(own.length, 2 * L.bank) + 1 * Math.min(stretch.length, 3);
     var vocab = clamp(vocabCredit / L.bank), variety = clamp(uniqN / L.uniq), complex = clamp(subCount / L.sub);
     /* grammar accuracy: errors per 100 words, relative to what the level tolerates (50% accuracy at L.tol errors/100 words) */
-    var errPer100 = words ? errors.length / words * 100 : 0;
+    var brkN = errors.filter(function (e) { return e.brk; }).length;      /* a broken sentence counts as two mistakes */
+    var errPer100 = words ? (errors.length + brkN) / words * 100 : 0;
     var accuracy = 1 / (1 + errPer100 / L.tol);
     var gvRaw = (0.4 * vocab + 0.3 * variety + 0.3 * complex) * accuracy;
     var gv = half(clamp(gvRaw) * 5);
@@ -766,6 +809,10 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     } else { ic = half(clamp(0.7 * lenFit) * 5); }
     if (words < L.minWords * 0.4) ic = Math.min(ic, 1.5);
 
+    /* speaking in sentences: a natural talk has about one clause every 6-9 words. Lists of key words have almost none */
+    var clauseN = clauses(cnorm).length, sentRate = ctoks.length ? clamp(clauseN * 14 / ctoks.length) : 0;
+    gv = half(gv * (0.3 + 0.7 * sentRate)); dm = half(dm * (0.4 + 0.6 * sentRate));
+
     /* totals */
     /* Grammar & Vocabulary counts double (this is a language-accuracy class test); change WEIGHTS to taste */
     var num = WEIGHTS.gv * gv + WEIGHTS.dm * dm + WEIGHTS.ic * ic, den = 5 * (WEIGHTS.gv + WEIGHTS.dm + WEIGHTS.ic);
@@ -776,6 +823,7 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     var covCap10 = coverage.length ? [1.5, 3.5, 5.5, 7.5, 10][Math.min(4, Math.round(covFrac * 4))] : 10;
     total20 = Math.min(total20, covCap10 * 2);
     if (pr != null) total20 = Math.min(total20, 20 * (0.35 + 0.65 * pr / 5));      /* pronunciation 5 → no cap · 2.5 → 67% · 0 → 35% */
+    total20 = Math.min(total20, 20 * (0.25 + 0.75 * sentRate));              /* key words without sentences */
     total20 = half(total20);
     var score10 = Math.round(total20 / 2 * 10) / 10;
     var stars = score10 >= 8 ? 3 : score10 >= 6 ? 2 : score10 >= 4 ? 1 : 0;
@@ -792,7 +840,7 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
       total20: total20, score10: score10, stars: stars, rank: rank, xp: xp,
       coverage: coverage, covN: covN, intro: st.intro, conclusion: st.conclusion,
       linkersUsed: linkersUsed, subCount: subCount, bankUsed: used, bankMissing: missing, ownWords: own, stretchWords: stretch, vocabCredit: vocabCredit,
-      errors: errors, errPer100: Math.round(errPer100 * 10) / 10, accuracy: accuracy, lowSegs: lowSegs, uniq: uniqN, silenceRatio: o.silenceRatio == null ? null : o.silenceRatio,
+      clauseN: clauseN, sentRate: sentRate, errors: errors, errPer100: Math.round(errPer100 * 10) / 10, accuracy: accuracy, lowSegs: lowSegs, uniq: uniqN, silenceRatio: o.silenceRatio == null ? null : o.silenceRatio,
       wpmScore: wpmScore, pauseScore: pauseScore, durScore: durScore, L: L, rangeBand: rangeBand, accBand: accBand
     };
     ['gv', 'dm', 'pr', 'ic'].forEach(function (k) {
@@ -821,6 +869,8 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
     function add(sev, icon, area, vi, ex) { T.push({ sev: sev, icon: icon, area: area, vi: vi, ex: ex || '' }); }
 
     if (r.words < L.minWords * 0.4) add(0, '🎙️', 'Interactive Communication', 'Bài nói còn quá ngắn. Mục tiêu: ' + L.targetWords + '+ từ, nói ít nhất ' + L.minSec + ' giây.', 'Hãy trả lời lần lượt 4 gợi ý, mỗi ý 1–2 câu.');
+
+    if (r.words >= 12 && r.sentRate < 0.75) add(0, '🧱', 'Grammar & Vocabulary', 'Em đang đọc các từ rời, chưa thành câu. Mỗi ý cần nói thành câu có chủ ngữ và động từ.', '“bedroom, kitchen, next to” → “There are two bedrooms. The kitchen is next to the living room.”');
 
     r.coverage.forEach(function (c, i) {
       if (!c.covered && clues[i]) {
@@ -1264,7 +1314,7 @@ input.wide{width:100%;padding:12px 14px;border-radius:12px;border:2px solid var(
 </script>
 <script>
 "use strict";
-const DATA = {"meta": {"id": "g6-ck1-topic3-my-family", "topicNo": 3, "title": "My Family", "subtitle": "Describe a family member who is special to you.", "grade": "Grade 6", "unit": "End of term 1", "art": "family", "emoji": "👨‍👩‍👧", "sheetUrl": "https://script.google.com/macros/s/AKfycbyH_5VOmNflPsgA2lqye0p-psr47M2JBH_N3GxoEAQqjE4yS7B4AY9sKS4HIojREq4a/exec", "token": "speakinggk1", "author": "Nguyễn Thị Thu Thuỷ"}, "task": {"instruction": "Prepare and give a 45–60 second talk about this topic.", "requirements": ["Have 3 parts: Introduction → Main points (answer ALL the clues) → Conclusion", "Last about 45–60 seconds", "Use simple linking words (and, but, because, so, also, first, finally)", "Speak clearly and naturally – look at your listeners and do not just read from your paper"], "usefulLanguage": ["Today I’m going to talk about …", "First, … / Also, …", "I usually … / I like … because …", "In short, …", "That’s all. Thank you for listening."]}, "clues": [{"id": 1, "text": "Who is the person?", "vi": "Người đó là ai?", "groups": ["\\b(mother|mum|mom|father|dad|sister|brother|grandmother|grandma|grandfather|grandpa|grandparents|aunt|uncle|cousin)\\b", "\\b(my|name is|name's|years old|works as|he is|she is|he's|she's)\\b"], "min": 2, "scaffold": {"A1": "This is my ____. His/Her name is ____.", "A2": "I'd like to tell you about my … He/She is … years old.", "B1": "who + age + job or class", "B2": "who + age + job + one interesting fact"}, "near": 7}, {"id": 2, "text": "What does he/she look like? What is he/she like?", "vi": "Người đó trông thế nào? Tính cách ra sao?", "groups": ["\\b(hairs?|eyes?|tall|short|slim|face|nose|smile|glasses|thin|strong|beautiful|handsome|pretty|cheeks|hands|legs|arms|young|old)\\b", "\\b(caring|patient|friendly|kind|funny|helpful|careful|clever|confident|creative|hard-?working|hard working|gentle|active|shy|loving|smart|nice|cheerful)\\b"], "min": 2, "scaffold": {"A1": "She/He has ____ hair. She/He is ____.", "A2": "He/She has … and … He/She is … and …", "B1": "2 looks + 2 personality words", "B2": "looks + personality + an example of it"}, "skip": ["(\\d+|\\w+) years? old", "(older|younger|taller) than", "\\bold(er)? (sister|brother)"]}, {"id": 3, "text": "What do you often do together?", "vi": "Hai người thường làm gì cùng nhau?", "groups": ["\\b(we|together|with me|with her|with him|with my (mother|mum|mom|father|dad|sister|brother|grand\\w+|aunt|uncle|cousin)|her and i|him and i)\\b", "\\b(cook|talk|play|go|watch|read|share|walk|visit|clean|water|listen|draw|sing|ride|eat|chat|bake|shop|swim|do|make|tell)\\w*\\b"], "min": 2, "scaffold": {"A1": "We often ____ together.", "A2": "We often … together. Sometimes we …", "B1": "2–3 activities + when", "B2": "activities + how you feel"}, "skip": ["we (love|have|live|are (a|very|happy|family|close|all))\\b"], "near": 8}, {"id": 4, "text": "Why is he/she special to you?", "vi": "Vì sao người đó đặc biệt với em?", "groups": ["\\b(because|so that|that's why|that is why)\\b", "\\b(special|always|love|help|helps|kind|care|cares|caring|takes? care|listens?|happy|important|proud|best|teach|teaches|support|supports|patient|friendly|funny)\\b"], "min": 2, "scaffold": {"A1": "I love my ____ because he/she ____.", "A2": "He/She is special to me because …", "B1": "two reasons", "B2": "reasons + a short example"}, "near": 16}], "wordBank": {"nouns": ["mother", "father", "sister", "brother", "grandparents"], "verbs": ["have", "has", "help", "cook", "talk", "play", "share"], "adjectives": ["caring", "patient", "friendly", "kind", "funny", "helpful"], "prepositions": [], "phrases": ["He / She has …", "He / She is …", "We often …", "I love … because …"]}, "topicWords": {"A1": ["black", "book", "doctor", "eyes", "face", "family", "food", "hair", "happy", "home", "homework", "long", "nice", "old", "short", "teacher", "tall", "walk"], "A2": ["beautiful", "clever", "curly", "engineer", "glasses", "gentle", "nurse", "slim", "smile", "straight", "strong", "together", "weekend", "garden"], "B1": ["advice", "cheerful", "encourage", "generous", "personality", "reliable", "support", "proud"], "B2": ["admire", "affectionate", "devoted", "inspire", "considerate"]}, "pronFocus": [{"word": "patient", "ipa": "/ˈpeɪʃnt/", "tip": "PAY-shnt, chữ “ti” đọc là /ʃ/."}, {"word": "friendly", "ipa": "/ˈfrendli/", "tip": "Đọc rõ cụm /fr/, nhấn âm đầu."}, {"word": "caring", "ipa": "/ˈkeərɪŋ/", "tip": "KEƠ-ring, nhấn âm đầu."}, {"word": "brother", "ipa": "/ˈbrʌðə/", "tip": "Âm /ð/: đặt lưỡi giữa hai hàm răng."}, {"word": "special", "ipa": "/ˈspeʃl/", "tip": "SPE-shl, chữ “ci” đọc là /ʃ/."}], "samples": {"A1": [{"part": "intro", "text": "Hello. Today I'm going to talk about my mother."}, {"part": "main", "text": "Her name is Lan. She is forty years old."}, {"part": "main", "text": "She has long black hair. She is kind and patient."}, {"part": "main", "text": "We often cook together. She helps me with my homework."}, {"part": "main", "text": "I love my mother because she is very caring."}, {"part": "conclusion", "text": "That's all. Thank you for listening."}], "A2": [{"part": "intro", "text": "Today I'm going to talk about my grandfather."}, {"part": "main", "text": "He is short and he has white hair and a kind smile. He is very patient and funny."}, {"part": "main", "text": "We often play chess and go for a walk in the park together. Sometimes he tells me interesting stories about the past."}, {"part": "main", "text": "He is special to me because he always helps me and teaches me many good things."}, {"part": "conclusion", "text": "That's all. Thank you for listening."}], "B1": [{"part": "intro", "text": "Hello everyone. Today I'm going to talk about a special person in my family, my grandmother."}, {"part": "main", "text": "First, she is sixty-eight years old. She was a teacher, but she doesn't work now."}, {"part": "main", "text": "She has short grey hair and a warm smile. She is patient, friendly and very funny. She is shorter than my mother, but she is stronger."}, {"part": "main", "text": "We often water the flowers together in the morning. Also, she sometimes shares old stories with me before I go to bed."}, {"part": "main", "text": "She is special to me because she always listens to me. When I am sad, she cooks my favourite food."}, {"part": "conclusion", "text": "In short, my grandmother is my best friend at home. That's all. Thank you for listening."}], "B2": [{"part": "intro", "text": "Good morning, everyone. Today I'm going to talk about a special person in my family, my father."}, {"part": "main", "text": "First of all, my father is forty-two years old, and he is an engineer. He is usually busy, but he always has time for me."}, {"part": "main", "text": "He is tall and strong, and he has short black hair. He is more patient than my mother, and he is also very funny, so everyone likes him."}, {"part": "main", "text": "We often play badminton together at weekends. When the weather is bad, we cook lunch for the family and share stories about our week."}, {"part": "main", "text": "He is special to me because he helps me when I have problems. For example, he taught me to swim last summer, and he never got angry."}, {"part": "conclusion", "text": "In short, I am proud of my father, and I love him very much. That's all. Thank you for listening."}]}, "cues": {"intro": "Hello everyone. Today I'm going to talk about …", "center": "A Special Person", "nodes": [{"label": "Who", "words": ["my …", "… years old"]}, {"label": "Looks · personality", "words": ["hair · eyes", "kind · funny"]}, {"label": "Together", "words": ["we often …", "cook · play · talk"]}, {"label": "Why special", "words": ["always helps …", "because …"]}], "conclusion": "In short, … That's all. Thank you for listening."}};
+const DATA = {"meta": {"id": "g6-ck1-topic3-my-family", "topicNo": 3, "title": "My Family", "subtitle": "Describe a family member who is special to you.", "grade": "Grade 6", "unit": "End of term 1", "art": "family", "emoji": "👨‍👩‍👧", "sheetUrl": "https://script.google.com/macros/s/AKfycbyH_5VOmNflPsgA2lqye0p-psr47M2JBH_N3GxoEAQqjE4yS7B4AY9sKS4HIojREq4a/exec", "token": "speakinggk1", "author": "Nguyễn Thị Thu Thuỷ"}, "task": {"instruction": "Prepare and give a 45–60 second talk about this topic.", "requirements": ["Have 3 parts: Introduction → Main points (answer ALL the clues) → Conclusion", "Last about 45–60 seconds", "Use simple linking words (and, but, because, so, also, first, finally)", "Speak clearly and naturally – look at your listeners and do not just read from your paper"], "usefulLanguage": ["Today I’m going to talk about …", "First, … / Also, …", "I usually … / I like … because …", "In short, …", "That’s all. Thank you for listening."]}, "clues": [{"id": 1, "text": "Who is the person?", "vi": "Người đó là ai?", "groups": ["\\b(mother|mum|mom|father|dad|sister|brother|grandmother|grandma|grandfather|grandpa|grandparents|aunt|uncle|cousin)\\b", "\\b(my|name is|name's|years old|works as|he is|she is|he's|she's)\\b"], "min": 2, "scaffold": {"A1": "This is my ____. His/Her name is ____.", "A2": "I'd like to tell you about my … He/She is … years old.", "B1": "who + age + job or class", "B2": "who + age + job + one interesting fact"}, "near": 7, "intro": true}, {"id": 2, "text": "What does he/she look like? What is he/she like?", "vi": "Người đó trông thế nào? Tính cách ra sao?", "groups": ["\\b(hairs?|eyes?|tall|short|slim|face|nose|smile|glasses|thin|strong|beautiful|handsome|pretty|cheeks|hands|legs|arms|young|old)\\b", "\\b(caring|patient|friendly|kind|funny|helpful|careful|clever|confident|creative|hard-?working|hard working|gentle|active|shy|loving|smart|nice|cheerful)\\b"], "min": 2, "scaffold": {"A1": "She/He has ____ hair. She/He is ____.", "A2": "He/She has … and … He/She is … and …", "B1": "2 looks + 2 personality words", "B2": "looks + personality + an example of it"}, "skip": ["(\\d+|\\w+) years? old", "(older|younger|taller) than", "\\bold(er)? (sister|brother)"]}, {"id": 3, "text": "What do you often do together?", "vi": "Hai người thường làm gì cùng nhau?", "groups": ["\\b(we|together|with me|with her|with him|with my (mother|mum|mom|father|dad|sister|brother|grand\\w+|aunt|uncle|cousin)|her and i|him and i)\\b", "\\b(cook|talk|play|go|watch|read|share|walk|visit|clean|water|listen|draw|sing|ride|eat|chat|bake|shop|swim|do|make|tell)\\w*\\b"], "min": 2, "scaffold": {"A1": "We often ____ together.", "A2": "We often … together. Sometimes we …", "B1": "2–3 activities + when", "B2": "activities + how you feel"}, "skip": ["we (love|have|live|are (a|very|happy|family|close|all))\\b"], "near": 8}, {"id": 4, "text": "Why is he/she special to you?", "vi": "Vì sao người đó đặc biệt với em?", "groups": ["\\b(because|so that|that's why|that is why)\\b", "\\b(special|always|love|help|helps|kind|care|cares|caring|takes? care|listens?|happy|important|proud|best|teach|teaches|support|supports|patient|friendly|funny)\\b"], "min": 2, "scaffold": {"A1": "I love my ____ because he/she ____.", "A2": "He/She is special to me because …", "B1": "two reasons", "B2": "reasons + a short example"}, "near": 16}], "wordBank": {"nouns": ["mother", "father", "sister", "brother", "grandparents"], "verbs": ["have", "has", "help", "cook", "talk", "play", "share"], "adjectives": ["caring", "patient", "friendly", "kind", "funny", "helpful"], "prepositions": [], "phrases": ["He / She has …", "He / She is …", "We often …", "I love … because …"]}, "topicWords": {"A1": ["black", "book", "doctor", "eyes", "face", "family", "food", "hair", "happy", "home", "homework", "long", "nice", "old", "short", "teacher", "tall", "walk"], "A2": ["beautiful", "clever", "curly", "engineer", "glasses", "gentle", "nurse", "slim", "smile", "straight", "strong", "together", "weekend", "garden"], "B1": ["advice", "cheerful", "encourage", "generous", "personality", "reliable", "support", "proud"], "B2": ["admire", "affectionate", "devoted", "inspire", "considerate"]}, "pronFocus": [{"word": "patient", "ipa": "/ˈpeɪʃnt/", "tip": "PAY-shnt, chữ “ti” đọc là /ʃ/."}, {"word": "friendly", "ipa": "/ˈfrendli/", "tip": "Đọc rõ cụm /fr/, nhấn âm đầu."}, {"word": "caring", "ipa": "/ˈkeərɪŋ/", "tip": "KEƠ-ring, nhấn âm đầu."}, {"word": "brother", "ipa": "/ˈbrʌðə/", "tip": "Âm /ð/: đặt lưỡi giữa hai hàm răng."}, {"word": "special", "ipa": "/ˈspeʃl/", "tip": "SPE-shl, chữ “ci” đọc là /ʃ/."}], "samples": {"A1": [{"part": "intro", "text": "Hello. Today I'm going to talk about my mother."}, {"part": "main", "text": "Her name is Lan. She is forty years old."}, {"part": "main", "text": "She has long black hair. She is kind and patient."}, {"part": "main", "text": "We often cook together. She helps me with my homework."}, {"part": "main", "text": "I love my mother because she is very caring."}, {"part": "conclusion", "text": "That's all. Thank you for listening."}], "A2": [{"part": "intro", "text": "Today I'm going to talk about my grandfather."}, {"part": "main", "text": "He is short and he has white hair and a kind smile. He is very patient and funny."}, {"part": "main", "text": "We often play chess and go for a walk in the park together. Sometimes he tells me interesting stories about the past."}, {"part": "main", "text": "He is special to me because he always helps me and teaches me many good things."}, {"part": "conclusion", "text": "That's all. Thank you for listening."}], "B1": [{"part": "intro", "text": "Hello everyone. Today I'm going to talk about a special person in my family, my grandmother."}, {"part": "main", "text": "First, she is sixty-eight years old. She was a teacher, but she doesn't work now."}, {"part": "main", "text": "She has short grey hair and a warm smile. She is patient, friendly and very funny. She is shorter than my mother, but she is stronger."}, {"part": "main", "text": "We often water the flowers together in the morning. Also, she sometimes shares old stories with me before I go to bed."}, {"part": "main", "text": "She is special to me because she always listens to me. When I am sad, she cooks my favourite food."}, {"part": "conclusion", "text": "In short, my grandmother is my best friend at home. That's all. Thank you for listening."}], "B2": [{"part": "intro", "text": "Good morning, everyone. Today I'm going to talk about a special person in my family, my father."}, {"part": "main", "text": "First of all, my father is forty-two years old, and he is an engineer. He is usually busy, but he always has time for me."}, {"part": "main", "text": "He is tall and strong, and he has short black hair. He is more patient than my mother, and he is also very funny, so everyone likes him."}, {"part": "main", "text": "We often play badminton together at weekends. When the weather is bad, we cook lunch for the family and share stories about our week."}, {"part": "main", "text": "He is special to me because he helps me when I have problems. For example, he taught me to swim last summer, and he never got angry."}, {"part": "conclusion", "text": "In short, I am proud of my father, and I love him very much. That's all. Thank you for listening."}]}, "cues": {"intro": "Hello everyone. Today I'm going to talk about …", "center": "A Special Person", "nodes": [{"label": "Who", "words": ["my …", "… years old"]}, {"label": "Looks · personality", "words": ["hair · eyes", "kind · funny"]}, {"label": "Together", "words": ["we often …", "cook · play · talk"]}, {"label": "Why special", "words": ["always helps …", "because …"]}], "conclusion": "In short, … That's all. Thank you for listening."}};
 const E = window.SpeakingEngine;
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
