@@ -1770,7 +1770,6 @@ function stationPanel() {
 function stationNext() {
   if (S.sending) { toast('Đang gửi bài của ' + S.name + ', cô chờ một chút…', 3000); return; }
   if (!S.sentOk && !confirm('Bài nói của ' + S.name + ' CHƯA gửi được. Cô đã lưu bài về máy chưa? Bấm OK để sang bạn tiếp theo.')) return;
-  if (S.name && S.sentOk) rosterMark(S.name);
   if (new URLSearchParams(location.search).has('draw')) { releaseStream(); location.href = '../?class=' + encodeURIComponent(S.cls || ''); return; }
   if (S.name) S.rosterDone[S.name.toLowerCase()] = 1;
   S.attempt = 0;
@@ -1830,6 +1829,7 @@ function rosterRender(names) {
   S.rosterNames = names;
   const box = $('#rosterBox'); if (!box) return;
   box.innerHTML = names.map(n => `<button type="button" class="chip" data-n="${esc(n)}" style="margin:3px;padding:8px 12px;border-radius:12px;border:2px solid ${S.rosterDone[n.toLowerCase()] ? '#34d399' : 'var(--line)'};background:${S.rosterDone[n.toLowerCase()] ? 'rgba(52,211,153,.15)' : 'var(--card)'};color:inherit;font-weight:700;cursor:pointer">${S.rosterDone[n.toLowerCase()] ? '✅ ' : ''}${esc(n)}</button>`).join('') || '<span class="muted">Danh sách trống.</span>';
+  box.querySelectorAll('.chip').forEach(b => { if (b.dataset.n === $('#inName').value) b.style.outline = '3px solid #fbbf24'; });
   box.querySelectorAll('.chip').forEach(b => b.onclick = () => { $('#inName').value = b.dataset.n; box.querySelectorAll('.chip').forEach(x => x.style.outline = ''); b.style.outline = '3px solid #fbbf24'; toast('Đã chọn: ' + b.dataset.n); });
 }
 function rosterSetup() {
@@ -1838,6 +1838,8 @@ function rosterSetup() {
   wrap.innerHTML = '<button type="button" class="btn btn-ghost" id="btnRoster">📋 Danh sách lớp</button><div id="rosterBox" style="margin-top:8px;max-height:46vh;overflow:auto"></div>';
   row.parentElement.insertBefore(wrap, row.nextSibling);
   $('#btnRoster').onclick = () => rosterLoad(true);
+  /* the student chosen on the card page */
+  try { const k = JSON.parse(sessionStorage.getItem('sq_pick') || 'null'); if (k && k.n && k.c === ($('#inClass').value || '').trim().toLowerCase()) $('#inName').value = k.n; } catch (e) { }
   if ($('#inClass').value) { rosterCached(); if (store.get('sq_pin', '')) rosterLoad(false); }
   $('#inClass').addEventListener('change', () => { S.rosterDone = {}; $('#rosterBox').innerHTML = ''; rosterCached(); if (store.get('sq_pin', '')) rosterLoad(false); });
 }
@@ -2050,7 +2052,7 @@ async function sendEvidence(p, st, rb) {
     r = await postExam(p); if (r.ok || i === 2 || !/network|lock|timeout/i.test(r.error || '')) break;
     say('⏳ Mạng yếu, đang gửi lại lần ' + (i + 2) + '…', 'var(--dim)'); await new Promise(z => setTimeout(z, 3000 * (i + 1)));
   }
-  S.sending = false; const got = !!(r.ok && (r.file || (!isV && r.file === undefined)) && blob && blob.size > 5000);   /* the mid-term script answers ok without saying whether the sound file was saved */ S.sentOk = got; if (nx) nx.style.opacity = 1; if (!got && STATION && S.lastBlob && S.savedBlob !== S.lastBlob && store.get('sq_station_save2', '0') !== '1') { S.savedBlob = S.lastBlob; saveEvidence(); }   /* only a talk that could not be sent is kept on this computer */
+  S.sending = false; const got = !!(r.ok && (r.file || (!isV && r.file === undefined)) && blob && blob.size > 5000);   /* the mid-term script answers ok without saying whether the sound file was saved */ S.sentOk = got; if (got && EXAM && STATION) rosterMark(S.name); if (nx) nx.style.opacity = 1; if (!got && STATION && S.lastBlob && S.savedBlob !== S.lastBlob && store.get('sq_station_save2', '0') !== '1') { S.savedBlob = S.lastBlob; saveEvidence(); }   /* only a talk that could not be sent is kept on this computer */
   if (got) say(r.file ? '✅ Đã nộp bài. Cô đã nhận được ' + what + '.' : '✅ Đã nộp bài kèm ' + what + ' cho cô.', '#6ee7b7');
   else if (r.ok) say('⚠️ Cô đã nhận điểm nhưng CHƯA nhận được ' + what + '. Bấm “Lưu bài nói về máy” để giữ lại.', '#fda4af', true);
   else if (r.error === 'nosheet') say('⚠️ Trang này chưa nối Google Sheet. Bấm “Lưu bài nói về máy” để giữ lại.', '#fda4af');
