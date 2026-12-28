@@ -1242,12 +1242,14 @@ const ALLOW_TYPING = new URLSearchParams(location.search).has('type') || !!(DATA
 const TYPE_OR = ALLOW_TYPING ? ', or type your talk' : '';
 let EMBED_MODE = ['about:', 'blob:', 'data:'].indexOf(location.protocol) >= 0;
 try { if (window.top !== window.self) EMBED_MODE = true; } catch (e) { EMBED_MODE = true; }
+if (/^https?:/.test(new URLSearchParams(location.search).get('po') || '')) EMBED_MODE = false;   /* opened inside the teacher's own website, which allows the microphone */
 /* Phone detection: in-app browsers (Zalo, Messenger, Facebook, TikTok…) and every iPhone browser except Safari cannot do speech recognition. */
 const UA = navigator.userAgent || '';
 const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IN_APP = /Zalo|FBAN|FBAV|FB_IAB|Instagram|Messenger|Line\/|TikTok|musical_ly|MicroMessenger|Snapchat|Twitter|; wv\)/i.test(UA) || (IS_IOS && !/Safari\//.test(UA));
 const IOS_NOT_SAFARI = IS_IOS && /CriOS|FxiOS|EdgiOS|OPiOS|coc_coc/i.test(UA);
 const PHONE_BAD = IN_APP || IOS_NOT_SAFARI;
+const LISTEN_ONLY = !EXAM && !!SR && (IS_IOS || /Android/i.test(UA));
 function phoneHelp() {
   return IS_IOS
     ? '<b>📱 This window cannot listen to your voice.</b><span>On iPhone the microphone only works in <b>Safari</b>. Tap <b>⋯</b> (top right) → <b>“Open in Safari”</b> – or copy the link below, open <b>Safari</b> and paste it. Then tap <b>Allow</b> once. (If Safari still cannot listen: Settings → Siri → turn on <i>Listen for “Hey Siri”/Press Side Button</i>, and Settings → General → Keyboard → <i>Enable Dictation</i>.)</span>'
@@ -1424,10 +1426,10 @@ async function micTest() {
       : peak > 0.6 ? '📢 Very loud – move the mic a little away to avoid distortion.' : '✅ Microphone is good (“' + label + '”). You can start!';
   } catch (e) {
     showMicError(e, msg);
-  } finally { try { ctx && ctx.close(); } catch (e) { } setTimeout(() => { bar.style.display = 'none'; lvl.style.width = 0; }, 1500); }
+  } finally { try { ctx && ctx.close(); } catch (e) { } if (LISTEN_ONLY) releaseStream(); setTimeout(() => { bar.style.display = 'none'; lvl.style.width = 0; }, 1500); }
 }
 function resetRec() {
-  stopAll(true); S.segs = []; S.interim = ''; S.frames = []; S.chunks = []; S.lastAudio = null; S.lastBlob = null;
+  stopAll(true); S.run = (S.run || 0) + 1; S.paused = false; S.tFirst = S.tLast = 0; S.segs = []; S.interim = ''; S.frames = []; S.chunks = []; S.lastAudio = null; S.lastBlob = null;
   $('#live').innerHTML = ''; $('#tNow').textContent = '0:00'; setRing(0);
   $('#status').textContent = 'Tap the microphone and start talking!'; $('#btnMic').textContent = '🎤'; $('#btnMic').classList.remove('rec');
   updateLive('');
@@ -1448,72 +1450,103 @@ async function showMicError(e, el) {
   catch (x) { st = ' [error: ' + ((e && e.name) || '?') + ' · ' + location.protocol + '//]'; }
   el.textContent += st;
 }
-async function getStream() {
-  if (S.stream && S.stream.getTracks().some(t => t.readyState === 'live')) return S.stream;
+function getStream() {      /* one request at a time: the exam opens the camera early and the student may tap the microphone while it is still opening */
+  if (S.stream && S.stream.getTracks().some(t => t.readyState === 'live')) return Promise.resolve(S.stream);
+  if (!S.opening) S.opening = openStream().finally(() => { S.opening = null; });
+  return S.opening;
+}
+async function openStream() {
+  
   S.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  
   return S.stream;
 }
-function releaseStream() { try { S.stream && S.stream.getTracks().forEach(t => t.stop()); } catch (e) { } S.stream = null; }
+function releaseStream() { try { S.stream && S.stream.getTracks().forEach(t => t.stop()); } catch (e) { } S.stream = null;  }
 window.addEventListener('pagehide', releaseStream);
 async function startRec() {
   if (PHONE_BAD && !FILE_MODE) { openOutside(); $('#status').textContent = IS_IOS ? '📱 Open this link in Safari to use the microphone (see the yellow note on the first screen).' : '📱 Open this link in Chrome to use the microphone (see the yellow note on the first screen).'; toast('Open in ' + (IS_IOS ? 'Safari' : 'Chrome'), 4000); return; }
-  if (S.rec) return;
+  if (S.rec || S.starting) return;
   resetRec();
   if (S.typed) { $('#typedTxt').focus(); return; }
   if (!SR && !ALLOW_TYPING) { $('#status').textContent = '🎤 This browser cannot listen to your speaking. Please open the game in Google Chrome or Microsoft Edge.'; return; }
   clearTimeout(S.idle); S.srBlocked = false; S.srRestarts = 0;
-  try { await getStream(); }
+  S.starting = true;
+  try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) { }
+  try { if (LISTEN_ONLY) releaseStream(); else await getStream(); }
   catch (e) {
     showMicError(e, $('#status')); showTyped(true); return;
-  }
-  try {
+  } finally { S.starting = false; }
+  if (!LISTEN_ONLY) try {
     S.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = S.ctx.createMediaStreamSource(S.stream); S.an = S.ctx.createAnalyser(); S.an.fftSize = 1024; src.connect(S.an);
   } catch (e) { S.an = null; }
-  try {
+  S.mr = null;
+  if (!LISTEN_ONLY) try {
     const mt = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
-    S.mr = new MediaRecorder(S.stream, Object.assign(mt ? { mimeType: mt } : {}, EXAM ? { audioBitsPerSecond: 24000 } : {})); S.chunks = [];
-    S.mr.ondataavailable = ev => { if (ev.data.size) S.chunks.push(ev.data); };
+    let opt = Object.assign(mt ? { mimeType: mt } : {}, EXAM ? { audioBitsPerSecond: 24000 } : {});
+    
+    const chunks = S.chunks = [];
+    S.mr = new MediaRecorder(S.stream, opt);
+    S.mr.ondataavailable = ev => { if (ev.data.size) chunks.push(ev.data); };
     S.mr.start(500);
   } catch (e) { S.mr = null; }
-  S.srOk = false;
-  if (SR) startSR();
-  else { $('#status').textContent = '🎙️ Recording… (this browser will not show live text)'; }
+  S.srOk = false; S.srFails = 0;
+  if (!SR) { $('#status').textContent = '🎙️ Recording… (this browser will not show live text)'; }
   S.rec = true; S.t0 = performance.now(); S.frames = []; setCueMode(true);
   $('#btnMic').textContent = '⏹'; $('#btnMic').classList.add('rec');
   $('#status').textContent = SR ? '🔴 Listening… speak clearly!' : $('#status').textContent;
   S.timer = setInterval(tick, 100); drawWave();
+  if (SR) startSR();
 }
+/* Words still "in progress" (grey) are kept: a phone may close a listening session without ever confirming them. */
+function keepInterim() { const t = (S.interim || '').trim(); S.interim = ''; if (t) S.segs.push({ text: t, conf: null }); }
+function plain(t) { return t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+/* One listening session = one recogniser. The browser may close it at any pause; a new one is opened until the time is up. */
 function startSR() {
-  const r = new SR(); r.lang = 'en-GB'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+  const run = S.run, base = S.segs.slice(), r = new SR(), born = performance.now(); let err = '', heard = false;
+  r.lang = 'en-GB'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   r.onresult = ev => {
-    S.srOk = true; let interim = '';
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      const res = ev.results[i];
-      if (res.isFinal) { const t = res[0].transcript.trim(); if (t) S.segs.push({ text: t, conf: res[0].confidence }); }
-      else interim += res[0].transcript;
+    if (S.run !== run || S.srNow !== r) return;
+    S.srOk = heard = true; S.srFails = 0; S.tLast = performance.now(); if (!S.tFirst) S.tFirst = S.tLast;
+    const fin = []; let interim = '';
+    for (let i = 0; i < ev.results.length; i++) {
+      const res = ev.results[i], t = res[0].transcript.trim(); if (!t) continue;
+      if (!res.isFinal) { interim += ' ' + t; continue; }
+      const last = fin[fin.length - 1];      /* Android repeats the whole sentence each time it grows: keep only the longest one */
+      if (last && (plain(t) + ' ').indexOf(plain(last.text) + ' ') === 0) fin[fin.length - 1] = { text: t, conf: res[0].confidence };
+      else fin.push({ text: t, conf: res[0].confidence });
     }
-    S.interim = interim; paintLive();
+    S.segs = base.concat(fin); S.interim = interim.trim(); paintLive();
   };
-  r.onerror = ev => {
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') srFail('blocked');
-    else if (ev.error === 'network') srFail('network');
-  };
+  r.onerror = ev => { err = ev.error || ''; };
   r.onend = () => {
-    if (!S.rec || S.srBlocked || S.sr !== r) return;
-    /* On a web address the permission is remembered, so restarting is silent. From file:// every start() asks again, so we do NOT restart there. */
-    if (!FILE_MODE && S.srRestarts < 40) { S.srRestarts++; setTimeout(() => { if (S.rec && S.sr === r) { try { r.start(); } catch (e) { } } }, 250); }
-    else if (FILE_MODE) $('#status').textContent = '⏸ Recognition paused by the browser – tap ⏹ to see your score.';
+    if (S.run !== run || S.srNow !== r) return;
+    keepInterim(); paintLive(); S.srNow = null;
+    if (!S.rec) { S.srDone && S.srDone(); return; }
+    if (S.srBlocked) return;
+    if (FILE_MODE) { $('#status').textContent = '⏸ Recognition paused by the browser – tap ⏹ to see your score.'; return; }
+    const denied = err === 'not-allowed' || err === 'service-not-allowed';
+    if (denied && !S.srOk) return srFail('blocked');
+    if (!heard && (err === 'network' || err === 'audio-capture' || denied || performance.now() - born < 1000)) S.srFails++;
+    if (S.srFails >= 5 || (denied && S.srFails >= 2)) {
+      if (!S.srOk || EXAM) return srFail(err === 'audio-capture' ? 'capture' : 'network');
+      S.paused = true; $('#btnMic').textContent = '▶'; $('#status').textContent = '⏸ The phone stopped listening. Tap ▶ and keep talking!'; return;
+    }
+    setTimeout(() => { if (S.rec && S.run === run && !S.srNow && !S.paused) startSR(); }, 200 + 300 * S.srFails);
   };
-  S.sr = r; try { r.start(); } catch (e) { }
+  S.sr = S.srNow = r;
+  try { r.start(); } catch (e) { err = 'start'; setTimeout(() => r.onend && r.onend(), 0); }
 }
+function resumeSR() { S.paused = false; S.srFails = 0; $('#btnMic').textContent = '⏹'; $('#status').textContent = '🔴 Listening… speak clearly!'; startSR(); }
 function srFail(kind) {
   if (S.srBlocked) return; S.srBlocked = true;
-  const had = S.segs.length > 0;
+  
+  keepInterim(); const had = S.segs.length > 0;
   stopAll();
   $('#btnMic').textContent = '🎤'; $('#btnMic').classList.remove('rec'); setRing(0); $('#tNow').textContent = '0:00';
   if (had) { return finish((performance.now() - S.t0) / 1000, S.frames.slice()); }
-  $('#status').textContent = kind === 'network'
+  $('#status').textContent = kind === 'capture' ? '🎙️ The microphone is busy. Close other apps that use it (calls, Zoom, screen recording), then try again.'
+    : kind === 'network'
     ? '🌐 Speech recognition is not available here. Use Google Chrome or Microsoft Edge with internet' + TYPE_OR + '.'
     : IS_IOS ? '🚫 Speech recognition is blocked. On iPhone open the link in Safari, and turn on Dictation (Settings → General → Keyboard → Enable Dictation).'
     : '🚫 The browser blocked speech recognition. Open the game from the web link in Chrome or Edge' + TYPE_OR + '.';
@@ -1540,12 +1573,16 @@ function drawWave() {
       S.an.getByteFrequencyData(buf); const n = 48, bw = w / n;
       for (let i = 0; i < n; i++) { const v = buf[Math.floor(i * 1.6)] / 255, bh = Math.max(4, v * h * .95); g.fillStyle = i % 2 ? '#34d399' : '#fbbf24'; g.beginPath(); g.roundRect ? g.roundRect(i * bw + 3, (h - bh) / 2, bw - 6, bh, 4) : g.rect(i * bw + 3, (h - bh) / 2, bw - 6, bh); g.fill(); }
       S.raf = requestAnimationFrame(loop);
+    } else if (S.rec && LISTEN_ONLY) {      /* no sound meter on phones: a calm wave that jumps when words arrive */
+      const live = performance.now() - S.tLast < 900 ? 1 : .35, n = 48, bw = w / n, t = performance.now() / 260;
+      for (let i = 0; i < n; i++) { const bh = Math.max(4, h * .7 * live * Math.abs(Math.sin(i * .55 + t) * Math.sin(i * .21 - t * .6))); g.fillStyle = i % 2 ? '#34d399' : '#fbbf24'; g.fillRect(i * bw + 3, (h - bh) / 2, bw - 6, bh); }
+      S.raf = requestAnimationFrame(loop);
     } else { g.fillStyle = '#475569'; for (let i = 0; i < 48; i++) g.fillRect(i * (w / 48) + 3, h / 2 - 2, w / 48 - 6, 4); }
   })();
 }
 function stopAll(silent) {
   S.rec = false; setCueMode(false); clearInterval(S.timer); cancelAnimationFrame(S.raf);
-  try { S.sr && (S.sr.onend = null, S.sr.stop()); } catch (e) { } S.sr = null;
+  try { S.sr && S.sr.stop(); } catch (e) { } S.sr = null;
   try { S.mr && S.mr.state !== 'inactive' && S.mr.stop(); } catch (e) { }
   clearTimeout(S.idle);  S.idle = setTimeout(releaseStream, 180000);
   try { S.ctx && S.ctx.close(); } catch (e) { } S.ctx = null; S.an = null;
@@ -1555,7 +1592,10 @@ function stopRec() {
   if (!S.rec) return;
   const total = (performance.now() - S.t0) / 1000, frames = S.frames.slice();
   stopAll(); $('#btnMic').textContent = '🎤'; $('#btnMic').classList.remove('rec'); $('#status').textContent = '⏳ Scoring your talk…';
-  setTimeout(() => finish(total, frames), 900);
+  /* wait until the recogniser has handed over its last words (slow phones need up to 3 s), then mark */
+  const run = S.run; let done = false;
+  const go = () => { if (done || S.run !== run) return; done = true; S.srDone = null; keepInterim(); S.srNow = null; finish(total, frames); };
+  S.srDone = () => setTimeout(go, 150); setTimeout(go, S.srNow ? 3000 : 600);
 }
 function voiceStats(frames, total) {
   if (frames.length < 10) return { dur: total, sr: null };
@@ -1573,7 +1613,9 @@ function finish(total, frames) {
     if (SR) { $('#status').textContent = '😕 I could not hear any words. Check your microphone and try again.'; }
     showTyped(true); return;
   }
-  const v = voiceStats(frames, total);
+  const v = voiceStats(frames, total), nW = txt.split(/\s+/).length;
+  if (LISTEN_ONLY && S.tFirst) v.dur = Math.min(total, (S.tLast - S.tFirst) / 1000 + 2);
+  if (nW / Math.max(v.dur, 1) > 3.5) { v.dur = total; v.sr = null; }      /* the sound meter went silent while words kept coming: trust the clock */
   const rep = E.analyze({ data: DATA, level: S.level, segments: S.segs.map(s => ({ text: s.text, conf: s.conf })), duration: v.dur, silenceRatio: v.sr, typed: false });
   if (S.chunks.length) { try { S.lastBlob = new Blob(S.chunks, { type: (S.mr && S.mr.mimeType) || 'audio/webm' }); S.lastAudio = URL.createObjectURL(S.lastBlob); } catch (e) { } }
   
@@ -1745,7 +1787,7 @@ function confetti() {
 /* ---------- wire up ---------- */
 function init() {
   initWelcome(); initCfg(); initRing(); drawWave();
-  $('#btnMic').onclick = () => S.rec ? stopRec() : startRec();
+  $('#btnMic').onclick = () => S.paused && S.rec ? resumeSR() : S.rec ? stopRec() : startRec();
   $('#btnReset').onclick = resetRec;
   $('#btnMicTest').onclick = micTest;
   $('#btnPeek').onclick = () => openSample(S.level);
