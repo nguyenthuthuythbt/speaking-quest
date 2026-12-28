@@ -1770,6 +1770,7 @@ function stationPanel() {
 function stationNext() {
   if (S.sending) { toast('Đang gửi bài của ' + S.name + ', cô chờ một chút…', 3000); return; }
   if (!S.sentOk && !confirm('Bài nói của ' + S.name + ' CHƯA gửi được. Cô đã lưu bài về máy chưa? Bấm OK để sang bạn tiếp theo.')) return;
+  if (S.name && S.sentOk) rosterMark(S.name);
   if (new URLSearchParams(location.search).has('draw')) { releaseStream(); location.href = '../?class=' + encodeURIComponent(S.cls || ''); return; }
   if (S.name) S.rosterDone[S.name.toLowerCase()] = 1;
   S.attempt = 0;
@@ -1798,15 +1799,28 @@ function examNoSpeech(rep) {
 }
 /* ----- class roster (teacher's machine): the teacher taps the student's name; names already examined show ✅ ----- */
 S.rosterDone = S.rosterDone || {};
+/* names and today's ✅ are remembered on the teacher's machine only (never in the published page) */
+const rosterKey = k => 'sq_' + k + '_' + ($('#inClass').value || '').trim().toLowerCase();
+function rosterMark(name) {
+  if (!name) return; S.rosterDone[name.toLowerCase()] = 1;
+  let d = {}; try { d = JSON.parse(store.get(rosterKey('done'), '{}')) || {}; } catch (e) { }
+  d[name.toLowerCase()] = Date.now(); store.set(rosterKey('done'), JSON.stringify(d));
+}
+function rosterCached() {
+  try {
+    const d = JSON.parse(store.get(rosterKey('done'), '{}')) || {}; Object.keys(d).forEach(n => { if (Date.now() - d[n] < 12 * 3600e3) S.rosterDone[n] = 1; });
+    const n = JSON.parse(store.get(rosterKey('names'), '[]')) || []; if (n.length) rosterRender(n); return n.length;
+  } catch (e) { return 0; }
+}
 function rosterLoad(manual) {
   const url = sheetUrl(); const cls = ($('#inClass').value || '').trim();
   if (!url) { toast('Chưa nối Google Sheet.'); return; }
   if (!cls) { toast('Gõ lớp rồi bấm “Danh sách lớp”.'); return; }
   let pin = store.get('sq_pin', '');
-  if (!pin) { pin = (prompt('Nhập MÃ CÔ GIÁO (ROSTER_PIN trong Apps Script):') || '').trim(); if (!pin) return; }
+  if (!pin) { pin = (prompt('Nhập MÃ CÔ GIÁO (chỉ một lần trên máy này). Mã là ROSTER_PIN trong Apps Script của Google Sheet:') || '').trim(); if (!pin) return; }
   window.__sqRoster = res => {
     if (!res || !res.ok) { store.set('sq_pin', ''); toast(res && res.error === 'no roster' ? 'Tab Roster chưa có lớp này.' : 'Mã cô giáo chưa đúng hoặc chưa bật.', 4500); return; }
-    store.set('sq_pin', pin); (res.done || []).forEach(n => S.rosterDone[n.toLowerCase()] = 1); rosterRender(res.names || []);
+    store.set('sq_pin', pin); (res.done || []).forEach(n => S.rosterDone[n.toLowerCase()] = 1); store.set(rosterKey('names'), JSON.stringify(res.names || [])); rosterRender(res.names || []);
   };
   const sc = document.createElement('script');
   sc.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'roster=' + encodeURIComponent(cls) + (VIDEO ? '&unit=' + encodeURIComponent(DATA.meta.unit || '') : '&topic=' + encodeURIComponent(DATA.meta.title)) + '&pin=' + encodeURIComponent(pin) + '&callback=__sqRoster&_=' + Date.now();
@@ -1821,10 +1835,11 @@ function rosterRender(names) {
 function rosterSetup() {
   const row = $('#inName').closest('div').parentElement;
   const wrap = document.createElement('div'); wrap.style.cssText = 'margin:10px 0';
-  wrap.innerHTML = '<button type="button" class="btn btn-ghost" id="btnRoster">📋 Danh sách lớp</button><div id="rosterBox" style="margin-top:8px;max-height:230px;overflow:auto"></div>';
+  wrap.innerHTML = '<button type="button" class="btn btn-ghost" id="btnRoster">📋 Danh sách lớp</button><div id="rosterBox" style="margin-top:8px;max-height:46vh;overflow:auto"></div>';
   row.parentElement.insertBefore(wrap, row.nextSibling);
   $('#btnRoster').onclick = () => rosterLoad(true);
-  if ($('#inClass').value && store.get('sq_pin', '')) rosterLoad(false);
+  if ($('#inClass').value) { rosterCached(); if (store.get('sq_pin', '')) rosterLoad(false); }
+  $('#inClass').addEventListener('change', () => { S.rosterDone = {}; $('#rosterBox').innerHTML = ''; rosterCached(); if (store.get('sq_pin', '')) rosterLoad(false); });
 }
 /* ----- camera (video exam) ----- */
 const VIDEO = !!DATA.meta.examVideo;
